@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Recordatorios Rifa · WhatsApp</title>
+<meta name="claude:search" content="Herramienta sencilla para cargar el Excel de control de una rifa y generar, por cada comprador que no ha pagado, un mensaje de recordatorio listo para abrir en WhatsApp Web con un enlace wa.me. Lista compradores pendientes, sus números y el total a pagar.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" onerror="var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';document.head.appendChild(s)"></script>
+<style>
+:root{--bg:#faf7f2;--card:#fff;--tx:#1d1b18;--mut:#6d675f;--bd:#e4ddd2;--ac:#1f7a4d;--acx:#fff;--warn:#b3261e;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#17150f;--card:#221f18;--tx:#f0ebe1;--mut:#a39c8f;--bd:#3a352a;--ac:#3fb67d;--acx:#06190f;--warn:#ff8a80}}
+:root[data-theme="dark"]{--bg:#17150f;--card:#221f18;--tx:#f0ebe1;--mut:#a39c8f;--bd:#3a352a;--ac:#3fb67d;--acx:#06190f;--warn:#ff8a80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.4rem;margin:0 0 4px}
+p.s{color:var(--mut);margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+label{font-weight:600;display:block;margin-bottom:6px}
+textarea{width:100%;min-height:150px;border:1px solid var(--bd);border-radius:8px;padding:10px;background:var(--bg);color:var(--tx);font:inherit}
+input[type=file]{width:100%}
+small{color:var(--mut)}
+.row{display:flex;gap:12px;align-items:center;justify-content:space-between}
+.row+.row{margin-top:0}
+.who b{display:block}
+.who span{color:var(--mut);font-size:.9rem}
+a.btn{background:var(--ac);color:var(--acx);text-decoration:none;font-weight:700;padding:10px 16px;border-radius:999px;white-space:nowrap}
+a.btn.done{opacity:.45}
+.bad{color:var(--warn);font-size:.9rem}
+#sum{font-weight:600;margin:14px 0 10px}
+</style>
+</head>
+<body>
+<main>
+<h1>Recordatorios de la rifa</h1>
+<p class="s">Carga tu control_rifa.xlsx y envía el recordatorio a quienes aún no han pagado.</p>
+
+<div class="card">
+  <label for="f">1. Archivo de control</label>
+  <input id="f" type="file" accept=".xlsx,.xls">
+</div>
+
+<div class="card">
+  <label for="t">2. Mensaje (puedes editarlo)</label>
+  <textarea id="t"></textarea>
+  <small>Se reemplaza: {nombre}, {numeros}, {total}</small>
+</div>
+
+<div id="sum"></div>
+<div id="paid" class="s" style="color:var(--mut);font-size:.85rem;margin-bottom:12px"></div>
+<div id="list"></div>
+</main>
+
+<script>
+const PRICE = 10000;
+let buyers = [];
+// Emojis escritos como códigos Unicode para que ningún archivo o servidor los dañe
+document.getElementById('t').value =
+  'Hola {nombre} \u{1F44B} Te recuerdo de la rifa navide\u00f1a: tienes {numeros}, a $10.000 cada uno. Total a pagar: ${total}.\n' +
+  'Puedes transferir por Nequi o Llave al 310 695 9348.\n' +
+  'La rifa juega el lunes 28 de diciembre de 2026 con la Loter\u00eda de Cundinamarca. \u00a1Gracias y mucha suerte! \u{1F340}';
+
+function fmtNums(a){
+  const t = a.map(n => 'el número ' + n);
+  if (a.length === 1) return t[0];
+  return 'los números ' + a.join(', ').replace(/, ([^,]*)$/, ' y $1');
+}
+function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase(); }
+function phoneOf(raw){
+  let d = String(raw || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('57')) return d;
+  if (d.length === 10) return '57' + d;
+  return null;
+}
+
+document.getElementById('f').addEventListener('change', async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const sumEl = document.getElementById('sum');
+  if (typeof XLSX === 'undefined') { sumEl.textContent = 'No cargó la librería para leer Excel. Revisa tu internet y recarga la página.'; return; }
+  let wb;
+  try {
+    wb = XLSX.read(await file.arrayBuffer(), {type: 'array'});
+  } catch (err) { sumEl.textContent = 'No pude leer el archivo: ' + err.message; return; }
+  e.target.value = '';
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header: 1, raw: false, defval: ''}).slice(2);
+  const map = new Map();
+  let paid = 0, sold = 0;
+  const paidBy = new Map();
+  const isPaid = v => { const s = String(v).trim().toLowerCase(); return s !== '' && !['no','n','❌','✗','✘','0','pendiente','falta','debe'].includes(s); };
+  rows.forEach(r => {
+    const num = String(r[0]).trim().padStart(2, '0');
+    const name = String(r[1]).trim();
+    if (!name || !/^\d{1,2}$/.test(num)) return;
+    sold++;
+    if (isPaid(r[3])) { paid++; paidBy.set(name, [...(paidBy.get(name) || []), num]); return; }
+    const key = String(r[2]).replace(/\D/g, '') || name.toLowerCase();
+    if (!map.has(key)) map.set(key, {name, contact: r[2], nums: []});
+    map.get(key).nums.push(num);
+  });
+  buyers = [...map.values()];
+  const owed = buyers.reduce((s, b) => s + b.nums.length, 0) * PRICE;
+  document.getElementById('sum').textContent =
+    `${file.name}: ${sold} números vendidos · ${paid} pagados · ${buyers.length} personas por recordar · pendiente: $${owed.toLocaleString('es-CO')}`;
+  document.getElementById('paid').textContent =
+    'Ya pagaron (no aparecen abajo): ' + ([...paidBy].map(([n, a]) => `${n} (${a.join(', ')})`).join(' · ') || 'nadie');
+  render();
+});
+document.getElementById('t').addEventListener('input', render);
+
+function render(){
+  const tpl = document.getElementById('t').value;
+  const box = document.getElementById('list');
+  box.innerHTML = '';
+  buyers.forEach(b => {
+    const total = (b.nums.length * PRICE).toLocaleString('es-CO');
+    const msg = tpl.replace('{nombre}', cap(b.name.split(/\s+/)[0]))
+      .replace('{numeros}', fmtNums(b.nums)).replace('{total}', total);
+    const ph = phoneOf(b.contact);
+    const d = document.createElement('div');
+    d.className = 'card row';
+    d.innerHTML = `<div class="who"><b></b><span></span></div>`;
+    d.querySelector('b').textContent = b.name;
+    d.querySelector('span').textContent = `${b.nums.join(', ')} · $${total}`;
+    if (ph) {
+      const a = document.createElement('a');
+      a.className = 'btn'; a.target = '_blank'; a.rel = 'noopener';
+      a.href = `https://api.whatsapp.com/send?phone=${ph}&text=${encodeURIComponent(msg)}`;
+      a.textContent = 'Enviar';
+      a.onclick = () => a.classList.add('done');
+      d.appendChild(a);
+    } else {
+      const s = document.createElement('span');
+      s.className = 'bad'; s.textContent = 'Celular inválido';
+      d.appendChild(s);
+    }
+    box.appendChild(d);
+  });
+}
+</script>
+</body>
+</html>
