@@ -1,3 +1,5 @@
 *.xlsx
 *.xls
 .DS_Store
+# Perfil temporal que usa la depuración de Edge (F5)
+.vscode/.edge-debug-profile

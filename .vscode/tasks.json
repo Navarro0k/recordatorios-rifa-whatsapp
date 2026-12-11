@@ -1,0 +1,37 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // Cierra cualquier Edge que haya quedado vivo con el perfil de depuración de este
+            // proyecto. Si ese proceso sigue abierto, la nueva sesión se engancha a él y falla
+            // con "Unable to attach to browser". Se ejecuta automáticamente antes de F5.
+            "label": "Preparar perfil de depuración de Edge",
+            "type": "process",
+            "command": "powershell",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/.vscode/kill-edge-debug.ps1"
+            ],
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "never",
+                "panel": "dedicated",
+                "close": true
+            }
+        },
+        {
+            // Opción sin depurador: abre el archivo con tu Edge normal (Ctrl+Shift+B).
+            "label": "Abrir index.html en Edge (sin depurar)",
+            "type": "process",
+            "command": "msedge.exe",
+            "args": [
+                "${workspaceFolder}/index.html"
+            ],
+            "problemMatcher": [],
+            "group": "build"
+        }
+    ]
+}
